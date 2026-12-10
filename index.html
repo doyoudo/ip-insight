@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IP Status</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --surface: #12141a;
+      --surface-hover: #171a21;
+      --border: #22252e;
+      --border-strong: #323744;
+      --text: #e6e8ec;
+      --text-2: #9aa0ad;
+      --text-3: #636978;
+      --green: #38a169;
+      --amber: #c69032;
+      --red: #c9525b;
+      --radius: 6px;
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-hover: #f3f4f6;
+      --border: #e4e6eb;
+      --border-strong: #cfd4dc;
+      --text: #16181d;
+      --text-2: #5b616e;
+      --text-3: #8c93a0;
+      --green: #248a55;
+      --amber: #b3781b;
+      --red: #be444d;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 28px 24px;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* 极简顶栏 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 2px 4px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text);
+    }
+
+    .timestamp {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+    }
+
+    .btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .btn-icon {
+      width: 28px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .spinning svg {
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* 通用平面容器 */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    /* 1. 顶部：国内 / 国外 IPv4 双列 */
+    .ip-panel {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ip-col {
+      padding: 18px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .ip-col + .ip-col {
+      border-left: 1px solid var(--border);
+    }
+
+    .ip-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .ip-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--text-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ip-code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-3);
+    }
+
+    .ip-num {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      cursor: pointer;
+      width: fit-content;
+      border-bottom: 1px dashed transparent;
+      transition: border-color 0.14s ease;
+    }
+
+    .ip-num:hover {
+      border-bottom-color: var(--text-3);
+    }
+
+    .ip-geo {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .geo-zh {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .geo-en {
+      font-size: 12px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .geo-isp {
+      font-size: 11.5px;
+      color: var(--text-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    /* 2. 中间：五站一排测速 */
+    .speed-panel {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+
+    .site-cell {
+      padding: 16px 12px 15px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.14s ease;
+    }
+
+    .site-cell + .site-cell {
+      border-left: 1px solid var(--border);
+    }
+
+    .site-cell:hover {
+      background: var(--surface-hover);
+    }
+
+    .site-logo {
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      opacity: 0.9;
+    }
+
+    .site-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-2);
+      line-height: 1.2;
+    }
+
+    .site-ms {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+
+    .site-ms.good  { color: var(--green); }
+    .site-ms.warn  { color: var(--amber); }
+    .site-ms.bad   { color: var(--red); }
+    .site-ms.muted { color: var(--text-3); font-weight: 500; }
+
+    /* 3. 纯净度与诊断一行条 */
+    .metrics-panel {
+      display: grid;
+      grid-template-columns: 1.7fr 1fr 1fr 1fr;
+    }
+
+    .metric-cell {
+      padding: 13px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .metric-cell + .metric-cell {
+      border-left: 1px solid var(--border);
+    }
+
+    .metric-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .metric-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-3);
+    }
+
+    .text-tabs {
+      display: inline-flex;
+      gap: 8px;
+    }
+
+    .text-tab {
+      border: none;
+      background: none;
+      padding: 0;
+      font-family: inherit;
+      font-size: 11px;
+      color: var(--text-3);
+      cursor: pointer;
+      transition: color 0.14s ease;
+    }
+
+    .text-tab:hover {
+      color: var(--text-2);
+    }
+
+    .text-tab.active {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .metric-val {
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    #purity-score {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-val.good  { color: var(--green); }
+    .metric-val.warn  { color: var(--amber); }
+    .metric-val.bad   { color: var(--red); }
+    .metric-val.muted { color: var(--text-2); font-weight: 500; }
+
+    .purity-tags {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+
+    .purity-tags .sep { color: var(--text-3); }
+    .purity-tags .warn { color: var(--amber); }
+    .purity-tags .bad  { color: var(--red); }
+
+    .ellipsis {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 4. 底部交互地图 */
+    .map-panel {
+      position: relative;
+      height: 220px;
+      background: var(--surface);
+    }
+
+    #exit-map {
+      width: 100%;
+      height: 220px;
+      background: var(--surface);
+    }
+
+    /* 深浅色低饱和地图滤镜 */
+    html:not([data-theme="light"]) #exit-map .leaflet-tile-pane {
+      filter: invert(92%) hue-rotate(180deg) brightness(0.9) contrast(0.92) saturate(0.4);
+    }
+
+    html[data-theme="light"] #exit-map .leaflet-tile-pane {
+      filter: saturate(0.45) contrast(0.95);
+    }
+
+    .leaflet-control-attribution {
+      font-size: 10px !important;
+      background: var(--surface) !important;
+      color: var(--text-3) !important;
+      opacity: 0.78;
+    }
+
+    .leaflet-control-attribution a {
+      color: var(--text-2) !important;
+    }
+
+    .leaflet-control-zoom {
+      border: 1px solid var(--border) !important;
+      border-radius: var(--radius) !important;
+      box-shadow: none !important;
+      overflow: hidden;
+    }
+
+    .leaflet-control-zoom a {
+      background: var(--surface) !important;
+      color: var(--text-2) !important;
+      border-bottom-color: var(--border) !important;
+      width: 26px !important;
+      height: 26px !important;
+      line-height: 24px !important;
+      font-size: 14px !important;
+    }
+
+    .leaflet-control-zoom a:hover {
+      background: var(--surface-hover) !important;
+      color: var(--text) !important;
+    }
+
+    .map-overlay {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      z-index: 500;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 10px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--text-2);
+      pointer-events: auto;
+    }
+
+    .map-coords {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .map-fallback {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: var(--text-3);
+      background: var(--surface);
+    }
+
+    .exit-marker {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--green);
+      border: 2px solid var(--surface);
+      box-shadow: 0 0 0 4px rgba(56, 161, 105, 0.25);
+    }
+
+    /* 骨架占位 */
+    .skel {
+      display: inline-block;
+      height: 15px;
+      border-radius: 3px;
+      background: var(--border);
+      animation: pulse 1.2s ease-in-out infinite;
+      vertical-align: middle;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 0.9; }
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 6px 12px;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+      z-index: 999;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 720px) {
+      .ip-panel { grid-template-columns: 1fr; }
+      .ip-col + .ip-col { border-left: none; border-top: 1px solid var(--border); }
+      .metrics-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metric-cell:nth-child(3) { border-left: none; }
+      .metric-cell:nth-child(n+3) { border-top: 1px solid var(--border); }
+    }
+
+    @media (max-width: 520px) {
+      .speed-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .site-cell:nth-child(4) { border-left: none; }
+      .site-cell:nth-child(n+4) { border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="title">IP Status</span>
+        <span class="timestamp" id="last-updated">--:--:--</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn" id="btn-copy" type="button" title="复制摘要">复制</button>
+        <button class="btn" id="btn-refresh" type="button" title="刷新 (R)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+          <span>刷新</span>
+        </button>
+        <button class="btn btn-icon" id="btn-theme" type="button" title="切换深浅色" aria-label="切换深浅色">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 1. 顶部：国内外 IPv4（含中英文详细地址） -->
+    <section class="panel ip-panel" aria-label="IPv4 出口">
+      <div class="ip-col">
+        <div class="ip-head">
+          <span class="ip-label">国内 IPv4</span>
+          <span class="ip-code" id="cn-code">--</span>
+        </div>
+        <div class="ip-num" id="cn-ip" title="点击复制">
+          <span class="skel" style="width:168px;height:26px;"></span>
+        </div>
+        <div class="ip-geo">
+          <div class="geo-zh" id="cn-loc-zh"><span class="skel" style="width:140px;height:14px;"></span></div>
+          <div class="geo-en" id="cn-loc-en">&nbsp;</div>
+          <div class="geo-isp" id="cn-isp">&nbsp;</div>
+        </div>
+      </div>
+
+      <div class="ip-col">
+        <div class="ip-head">
+          <span class="ip-label">国外 IPv4</span>
+          <span class="ip-code" id="global-code">--</span>
+        </div>
+        <div class="ip-num" id="global-ip" title="点击复制">
+          <span class="skel" style="width:168px;height:26px;"></span>
+        </div>
+        <div class="ip-geo">
+          <div class="geo-zh" id="global-loc-zh"><span class="skel" style="width:170px;height:14px;"></span></div>
+          <div class="geo-en" id="global-loc-en"><span class="skel" style="width:150px;height:12px;"></span></div>
+          <div class="geo-isp" id="global-isp">&nbsp;</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 中间：五站一排测速 -->
+    <section class="panel speed-panel" id="speed-grid" aria-label="网站延迟"></section>
+
+    <!-- 3. 纯净度与诊断一行条 -->
+    <section class="panel metrics-panel" aria-label="纯净度与诊断">
+      <div class="metric-cell">
+        <div class="metric-head">
+          <span class="metric-label">纯净度</span>
+          <div class="text-tabs" role="tablist">
+            <button class="text-tab active" type="button" data-target="global" role="tab" aria-selected="true">国外</button>
+            <button class="text-tab" type="button" data-target="cn" role="tab" aria-selected="false">国内</button>
+          </div>
+        </div>
+        <div class="metric-val" id="purity-val">
+          <span id="purity-score" class="muted">--</span>
+          <span class="purity-tags" id="purity-tags"></span>
+        </div>
+      </div>
+
+      <div class="metric-cell">
+        <span class="metric-label">IPv6</span>
+        <div class="metric-val muted ellipsis" id="diag-ipv6">--</div>
+      </div>
+
+      <div class="metric-cell">
+        <span class="metric-label">WebRTC</span>
+        <div class="metric-val muted ellipsis" id="diag-webrtc">--</div>
+      </div>
+
+      <div class="metric-cell">
+        <span class="metric-label">节点</span>
+        <div class="metric-val muted ellipsis" id="diag-node">--</div>
+      </div>
+    </section>
+
+    <!-- 4. 底部：出口节点定位地图 -->
+    <section class="panel map-panel" aria-label="出口位置地图">
+      <div class="map-overlay">
+        <span id="map-label">出口定位</span>
+        <span class="map-coords" id="map-coords">--</span>
+      </div>
+      <div id="exit-map"></div>
+      <div class="map-fallback" id="map-fallback">地图等待坐标定位</div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      const LOGOS = {
+        bilibili: `
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+            <path d="M7.5 3.8L9.8 6.1M16.5 3.8L14.2 6.1" stroke="#d97592" stroke-width="1.9" stroke-linecap="round"/>
+            <rect x="3" y="6.2" width="18" height="13.2" rx="3" stroke="#d97592" stroke-width="1.9"/>
+            <circle cx="9" cy="12.5" r="1.3" fill="#d97592"/>
+            <circle cx="15" cy="12.5" r="1.3" fill="#d97592"/>
+          </svg>`,
+        baidu: `
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="#5b7fd4">
+            <ellipse cx="6.2" cy="9.4" rx="1.9" ry="2.5" transform="rotate(-14 6.2 9.4)"/>
+            <ellipse cx="10.2" cy="6.4" rx="1.8" ry="2.5" transform="rotate(-5 10.2 6.4)"/>
+            <ellipse cx="14.4" cy="6.4" rx="1.8" ry="2.5" transform="rotate(6 14.4 6.4)"/>
+            <ellipse cx="18.1" cy="9.6" rx="1.9" ry="2.5" transform="rotate(16 18.1 9.6)"/>
+            <path d="M12 10.6c-3 0-5.5 2.3-5.5 5.1 0 1.8 1.3 3.2 3.2 3.2 1 0 1.6-.3 2.3-.3s1.3.3 2.3.3c1.9 0 3.2-1.4 3.2-3.2 0-2.8-2.5-5.1-5.5-5.1z"/>
+          </svg>`,
+        github: `
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.48 2 2 6.58 2 12.24c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.35 9.35 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.25 10.25 0 0 0 22 12.24C22 6.58 17.52 2 12 2z"/>
+          </svg>`,
+        google: `
+          <svg width="19" height="19" viewBox="0 0 24 24">
+            <path fill="#5a8bd6" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+            <path fill="#4a9e6d" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+            <path fill="#d4a246" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/>
+            <path fill="#cc5c55" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+          </svg>`,
+        youtube: `
+          <svg width="21" height="21" viewBox="0 0 24 24">
+            <rect x="2" y="5.2" width="20" height="13.6" rx="3.4" fill="#c94b53"/>
+            <polygon points="10,9 15.8,12 10,15" fill="#ffffff"/>
+          </svg>`,
+      };
+
+      // 常见海外机房/地区中英对照词典（秒出中文，后续再用坐标反向地理补充）
+      const PLACE_ZH = {
+        // 日本
+        'tokyo': '东京', 'osaka': '大阪', 'osaka prefecture': '大阪府', 'kyoto': '京都',
+        'yokohama': '横滨', 'nagoya': '名古屋', 'fukuoka': '福冈', 'sapporo': '札幌',
+        'kanagawa': '神奈川', 'saitama': '埼玉', 'chiba': '千叶', 'hyogo': '兵库',
+        // 港澳台新韩
+        'hong kong': '香港', 'central': '中环', 'kowloon': '九龙', 'new territories': '新界',
+        'taipei': '台北', 'new taipei': '新北', 'taichung': '台中', 'kaohsiung': '高雄', 'taoyuan': '桃园',
+        'singapore': '新加坡', 'seoul': '首尔', 'busan': '釜山', 'incheon': '仁川', 'gyeonggi-do': '京畿道',
+        // 美国
+        'california': '加利福尼亚', 'los angeles': '洛杉矶', 'san jose': '圣何塞', 'san francisco': '旧金山',
+        'santa clara': '圣克拉拉', 'fremont': '弗里蒙特', 'palo alto': '帕洛阿尔托', 'mountain view': '山景城',
+        'new york': '纽约', 'virginia': '弗吉尼亚', 'ashburn': '阿什本', 'washington': '华盛顿',
+        'seattle': '西雅图', 'oregon': '俄勒冈', 'portland': '波特兰', 'texas': '得克萨斯',
+        'dallas': '达拉斯', 'houston': '休斯顿', 'illinois': '伊利诺伊', 'chicago': '芝加哥',
+        'florida': '佛罗里达', 'miami': '迈阿密', 'georgia': '佐治亚', 'atlanta': '亚特兰大',
+        'new jersey': '新泽西', 'newark': '纽瓦克', 'nevada': '内华达', 'las vegas': '拉斯维加斯',
+        'arizona': '亚利桑那', 'phoenix': '菲尼克斯', 'massachusetts': '马萨诸塞', 'boston': '波士顿',
+        // 欧洲与大洋洲与北美
+        'england': '英格兰', 'london': '伦敦', 'manchester': '曼彻斯特',
+        'hesse': '黑森', 'frankfurt': '法兰克福', 'frankfurt am main': '法兰克福', 'berlin': '柏林', 'munich': '慕尼黑', 'bavaria': '巴伐利亚',
+        'north holland': '北荷兰', 'amsterdam': '阿姆斯特丹', 'rotterdam': '鹿特丹',
+        'ile-de-france': '法兰西岛', 'paris': '巴黎', 'marseille': '马赛',
+        'zurich': '苏黎世', 'geneva': '日内瓦', 'stockholm': '斯德哥尔摩', 'warsaw': '华沙',
+        'milan': '米兰', 'rome': '罗马', 'madrid': '马德里', 'dublin': '都柏林', 'vienna': '维也纳',
+        'ontario': '安大略', 'toronto': '多伦多', 'vancouver': '温哥华', 'british columbia': '不列颠哥伦比亚', 'montreal': '蒙特利尔',
+        'new south wales': '新南威尔士', 'sydney': '悉尼', 'victoria': '维多利亚', 'melbourne': '墨尔本',
+        'auckland': '奥克兰', 'bangkok': '曼谷', 'kuala lumpur': '吉隆坡', 'jakarta': '雅加达', 'manila': '马尼拉',
+        'ho chi minh city': '胡志明市', 'hanoi': '河内', 'mumbai': '孟买', 'new delhi': '新德里', 'dubai': '迪拜',
+        'moscow': '莫斯科', 'saint petersburg': '圣彼得堡', 'istanbul': '伊斯坦布尔', 'sao paulo': '圣保罗',
+      };
+
+      const SPEED_TARGETS = [
+        { id: 'bilibili', name: '哔哩哔哩', url: 'https://www.bilibili.com/favicon.ico' },
+        { id: 'baidu',    name: '百度',     url: 'https://www.baidu.com/favicon.ico' },
+        { id: 'github',   name: 'GitHub',   url: 'https://github.com/favicon.ico' },
+        { id: 'google',   name: 'Google',   url: 'https://www.google.com/generate_204' },
+        { id: 'youtube',  name: 'YouTube',  url: 'https://www.youtube.com/generate_204' },
+      ];
+
+      const STORAGE = {
+        THEME: 'ip_insight_theme',
+        LAST_IP: 'ip_insight_last_global_ip',
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      const state = {
+        runId: 0,
+        purityTarget: 'global',
+        cnInfo: null,
+        globalInfo: null,
+        cnPurity: null,
+        webrtcPublicIps: null,
+        speeds: {},
+      };
+
+      let regionNamesZh = null;
+      let regionNamesEn = null;
+      try {
+        if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+          regionNamesZh = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
+          regionNamesEn = new Intl.DisplayNames(['en'], { type: 'region' });
+        }
+      } catch (_) {}
+
+      const countryZh = (code, fallback) => {
+        if (code && regionNamesZh) {
+          try {
+            const v = regionNamesZh.of(code.toUpperCase());
+            if (v && v !== code.toUpperCase()) return v;
+          } catch (_) {}
+        }
+        return fallback || '';
+      };
+
+      const countryEn = (code, fallback) => {
+        if (fallback) return fallback;
+        if (code && regionNamesEn) {
+          try {
+            const v = regionNamesEn.of(code.toUpperCase());
+            if (v && v !== code.toUpperCase()) return v;
+          } catch (_) {}
+        }
+        return '';
+      };
+
+      const translatePlaceZh = (name) => {
+        if (!name || typeof name !== 'string') return '';
+        const key = name.trim().toLowerCase();
+        return PLACE_ZH[key] || name.trim();
+      };
+
+      const dedupeJoin = (arr) =>
+        arr.filter((v, i, a) => v && typeof v === 'string' && v.trim() && a.indexOf(v) === i).join(' · ');
+
+      const isIPv4 = (ip) => typeof ip === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip.trim());
+
+      const readLS = (k, def = '') => {
+        try { return localStorage.getItem(k) ?? def; } catch (_) { return def; }
+      };
+      const writeLS = (k, v) => {
+        try { localStorage.setItem(k, v); } catch (_) {}
+      };
+
+      // 主题
+      let themeMode = readLS(STORAGE.THEME, 'auto');
+      const resolveTheme = (m) => {
+        if (m === 'light' || m === 'dark') return m;
+        return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      };
+      const applyTheme = () => {
+        document.documentElement.setAttribute('data-theme', resolveTheme(themeMode));
+      };
+      applyTheme();
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+        if (themeMode === 'auto') applyTheme();
+      });
+
+      // Toast & 复制
+      let toastTimer = null;
+      const showToast = (msg) => {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 1400);
+      };
+
+      const fallbackCopy = (text) => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast(text.includes('\n') ? '已复制摘要' : `已复制 ${text}`);
+        } catch (_) {
+          showToast('复制失败');
+        }
+      };
+
+      const copyText = (text) => {
+        if (!text) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => showToast(text.includes('\n') ? '已复制摘要' : `已复制 ${text}`),
+            () => fallbackCopy(text)
+          );
+        } else {
+          fallbackCopy(text);
+        }
+      };
+
+      // ---------------- Leaflet 地图（ArcGIS 无 Key 瓦片） ----------------
+      let mapInstance = null;
+      let mapMarker = null;
+
+      function initMap() {
+        const fallback = $('map-fallback');
+        if (typeof window.L === 'undefined') {
+          fallback.style.display = 'flex';
+          fallback.textContent = '地图组件未加载';
+          return;
+        }
+        try {
+          mapInstance = window.L.map('exit-map', {
+            zoomControl: true,
+            attributionControl: true,
+            scrollWheelZoom: false,
+          }).setView([35.68, 139.69], 3);
+
+          window.L.tileLayer(
+            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+            {
+              maxZoom: 18,
+              attribution: 'Esri',
+            }
+          ).addTo(mapInstance);
+        } catch (_) {
+          fallback.style.display = 'flex';
+          fallback.textContent = '地图初始化失败';
+        }
+      }
+
+      function updateMap(lat, lon, labelZh, labelEn) {
+        const coordsEl = $('map-coords');
+        const labelEl = $('map-label');
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+          coordsEl.textContent = '--';
+          return;
+        }
+        coordsEl.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+        labelEl.textContent = labelZh || '出口定位';
+
+        if (!mapInstance || typeof window.L === 'undefined') return;
+        mapInstance.setView([lat, lon], 10, { animate: true });
+
+        const icon = window.L.divIcon({
+          className: '',
+          html: '<div class="exit-marker"></div>',
+          iconSize: [12, 12],
+          iconAnchor: [6, 6],
+        });
+
+        if (mapMarker) {
+          mapMarker.setLatLng([lat, lon]);
+        } else {
+          mapMarker = window.L.marker([lat, lon], { icon }).addTo(mapInstance);
+        }
+        const tip = [labelZh, labelEn].filter(Boolean).join('<br/>');
+        if (tip) mapMarker.bindPopup(tip, { closeButton: false });
+      }
+
+      // 网络请求
+      const fetchWithTimeout = async (url, options = {}, timeoutMs = 7000) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const fetchJSON = async (url, timeoutMs = 7000) => {
+        const res = await fetchWithTimeout(url, { cache: 'no-store' }, timeoutMs);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      };
+
+      const loadJSONP = (baseUrl, timeoutMs = 6000) =>
+        new Promise((resolve, reject) => {
+          const cbName = `__ipJsonp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const script = document.createElement('script');
+          let settled = false;
+
+          const cleanup = () => {
+            try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+            if (script.parentNode) script.parentNode.removeChild(script);
+          };
+
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error('Timeout'));
+          }, timeoutMs);
+
+          window[cbName] = (data) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            resolve(data);
+          };
+
+          script.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            reject(new Error('Error'));
+          };
+
+          const sep = baseUrl.includes('?') ? '&' : '?';
+          script.src = `${baseUrl}${sep}callback=${cbName}&_t=${Date.now()}`;
+          document.head.appendChild(script);
+        });
+
+      // 通过坐标异步补全中文精确地名（当词典未覆盖小城市时自动生效）
+      async function refineZhPlaceByCoords(lat, lon, fallbackCountryZh) {
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        try {
+          const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=10&accept-language=zh-CN`;
+          const data = await fetchJSON(url, 4500);
+          const a = data?.address;
+          if (!a) return null;
+          const country = a.country || fallbackCountryZh || '';
+          const state = a.state || a.province || a.region || '';
+          const city = a.city || a.town || a.county || a.municipality || '';
+          const joined = dedupeJoin([country, state, city]);
+          return joined || null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      // ---------------- 国内 IPv4 ----------------
+      async function fetchDomesticIPv4() {
+        try {
+          const data = await loadJSONP('https://whois.pconline.com.cn/ipJson.jsp', 6000);
+          if (data && isIPv4(data.ip)) {
+            const addr = (data.addr || '').trim();
+            const isChina = Boolean(data.pro) || /中国|电信|联通|移动|铁通|广电|省|市/.test(addr);
+            const parts = [isChina ? '中国' : '', data.pro, data.city, data.region];
+            const locZh = dedupeJoin(parts) || addr || '--';
+            let isp = '';
+            const m = addr.match(/(电信|联通|移动|铁通|广电|教育网|阿里云|腾讯云|华为云)/);
+            if (m) isp = `中国${m[1]}`;
+            else if (addr && data.pro) {
+              isp = addr.replace(data.pro || '', '').replace(data.city || '', '').trim();
+            }
+            return {
+              ip: data.ip.trim(),
+              locZh,
+              locEn: isChina ? 'China Direct' : '',
+              isp: isp || (isChina ? '国内直连' : '代理出口'),
+              code: isChina ? 'CN' : 'PROXY',
+            };
+          }
+        } catch (_) {}
+
+        try {
+          const data = await fetchJSON('https://forge.speedtest.cn/api/location/info', 5500);
+          if (data && isIPv4(data.ip)) {
+            const isChina = (data.country || '').includes('中国');
+            return {
+              ip: data.ip.trim(),
+              locZh: dedupeJoin([data.country, data.province, data.city]) || '中国',
+              locEn: isChina ? 'China Direct' : '',
+              isp: data.isp || '国内直连',
+              code: isChina ? 'CN' : 'PROXY',
+            };
+          }
+        } catch (_) {}
+
+        try {
+          const data = await fetchJSON('https://myip.ipip.net/json', 5500);
+          if (data?.ret === 'ok' && isIPv4(data?.data?.ip)) {
+            const arr = Array.isArray(data.data.location) ? data.data.location.filter(Boolean) : [];
+            const isChina = (arr[0] || '').includes('中国');
+            return {
+              ip: data.data.ip.trim(),
+              locZh: dedupeJoin(arr.slice(0, 3)) || '中国',
+              locEn: isChina ? 'China Direct' : '',
+              isp: arr[arr.length - 1] || '',
+              code: isChina ? 'CN' : 'PROXY',
+            };
+          }
+        } catch (_) {}
+
+        throw new Error('获取失败');
+      }
+
+      // ---------------- 国外 IPv4 + 中英文地区 + 坐标 + 纯净度 ----------------
+      async function fetchForeignIPv4Address() {
+        try {
+          const data = await fetchJSON('https://api.ipify.org?format=json', 6000);
+          if (isIPv4(data?.ip)) return data.ip.trim();
+        } catch (_) {}
+        try {
+          const res = await fetchWithTimeout('https://api-ipv4.ip.sb/ip', { cache: 'no-store' }, 6000);
+          const ip = (await res.text()).trim();
+          if (isIPv4(ip)) return ip;
+        } catch (_) {}
+        return null;
+      }
+
+      function buildBilingualGeo(cc, rawCountry, rawState, rawCity) {
+        const cZh = countryZh(cc, rawCountry);
+        const sZh = translatePlaceZh(rawState);
+        const cityZh = translatePlaceZh(rawCity);
+        const locZh = dedupeJoin([cZh, sZh, cityZh]) || cZh || '--';
+
+        const cEn = countryEn(cc, rawCountry);
+        const locEn = dedupeJoin([cEn, rawState, rawCity]) || cEn || '';
+        const needsRefine =
+          (rawState && sZh === rawState.trim()) ||
+          (rawCity && cityZh === rawCity.trim());
+
+        return { locZh, locEn, countryZh: cZh, needsRefine };
+      }
+
+      function parseIpQueryData(data) {
+        const loc = data.location || {};
+        const isp = data.isp || {};
+        const risk = data.risk || {};
+        const riskScore = Number.isFinite(Number(risk.risk_score))
+          ? Math.max(0, Math.min(100, Number(risk.risk_score)))
+          : 0;
+        const geo = buildBilingualGeo(loc.country_code, loc.country, loc.state, loc.city);
+        const lat = Number(loc.latitude);
+        const lon = Number(loc.longitude);
+        return {
+          ip: data.ip,
+          code: (loc.country_code || '--').toUpperCase(),
+          locZh: geo.locZh,
+          locEn: geo.locEn,
+          countryZh: geo.countryZh,
+          needsRefine: geo.needsRefine,
+          lat: Number.isFinite(lat) ? lat : null,
+          lon: Number.isFinite(lon) ? lon : null,
+          isp: [isp.asn, isp.isp || isp.org].filter(Boolean).join(' · '),
+          riskScore,
+          purity: 100 - riskScore,
+          flags: {
+            isDatacenter: Boolean(risk.is_datacenter),
+            isMobile: Boolean(risk.is_mobile),
+            isVpn: Boolean(risk.is_vpn),
+            isProxy: Boolean(risk.is_proxy),
+            isTor: Boolean(risk.is_tor),
+          },
+        };
+      }
+
+      async function fetchPurityByIP(ip) {
+        try {
+          const url = ip
+            ? `https://api.ipquery.io/${encodeURIComponent(ip)}?format=json`
+            : 'https://api.ipquery.io/?format=json';
+          const data = await fetchJSON(url, 7000);
+          if (data?.ip && data?.risk) return parseIpQueryData(data);
+        } catch (_) {}
+
+        try {
+          const url = ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : 'https://ipwho.is/';
+          const data = await fetchJSON(url, 6500);
+          if (data?.success && isIPv4(data?.ip)) {
+            const geo = buildBilingualGeo(data.country_code, data.country, data.region, data.city);
+            const lat = Number(data.latitude);
+            const lon = Number(data.longitude);
+            return {
+              ip: data.ip,
+              code: (data.country_code || '--').toUpperCase(),
+              locZh: geo.locZh,
+              locEn: geo.locEn,
+              countryZh: geo.countryZh,
+              needsRefine: geo.needsRefine,
+              lat: Number.isFinite(lat) ? lat : null,
+              lon: Number.isFinite(lon) ? lon : null,
+              isp: [data.connection?.asn ? `AS${data.connection.asn}` : '', data.connection?.isp || data.connection?.org].filter(Boolean).join(' · '),
+              riskScore: null,
+              purity: null,
+              flags: null,
+            };
+          }
+        } catch (_) {}
+
+        try {
+          const data = await fetchJSON('https://api-ipv4.ip.sb/geoip', 6000);
+          if (isIPv4(data?.ip)) {
+            const geo = buildBilingualGeo(data.country_code, data.country, data.region, data.city);
+            const lat = Number(data.latitude);
+            const lon = Number(data.longitude);
+            return {
+              ip: data.ip,
+              code: (data.country_code || '--').toUpperCase(),
+              locZh: geo.locZh,
+              locEn: geo.locEn,
+              countryZh: geo.countryZh,
+              needsRefine: geo.needsRefine,
+              lat: Number.isFinite(lat) ? lat : null,
+              lon: Number.isFinite(lon) ? lon : null,
+              isp: [data.asn ? `AS${data.asn}` : '', data.isp || data.organization].filter(Boolean).join(' · '),
+              riskScore: null,
+              purity: null,
+              flags: null,
+            };
+          }
+        } catch (_) {}
+
+        throw new Error('获取失败');
+      }
+
+      async function fetchForeignIPv4() {
+        try {
+          const direct = await fetchJSON('https://api.ipquery.io/?format=json', 7000);
+          if (direct?.ip && direct?.risk) {
+            if (isIPv4(direct.ip)) return parseIpQueryData(direct);
+            const ipv4 = await fetchForeignIPv4Address();
+            if (ipv4) return fetchPurityByIP(ipv4);
+          }
+        } catch (_) {}
+
+        const ipv4 = await fetchForeignIPv4Address();
+        return fetchPurityByIP(ipv4);
+      }
+
+      // ---------------- 精准测速：预热建连 + 两次复测取最优 RTT ----------------
+      async function singleProbe(url, timeoutMs) {
+        const sep = url.includes('?') ? '&' : '?';
+        const fullUrl = `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const start = performance.now();
+        await fetchWithTimeout(
+          fullUrl,
+          { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' },
+          timeoutMs
+        );
+        return Math.max(1, Math.round(performance.now() - start));
+      }
+
+      async function testSiteLatency(target) {
+        let warmupMs;
+        try {
+          warmupMs = await singleProbe(target.url, 8000);
+        } catch (_) {
+          try {
+            warmupMs = await singleProbe(target.url, 7000);
+          } catch (retryErr) {
+            return {
+              ok: false,
+              error: retryErr?.name === 'AbortError' ? '超时' : '不可达',
+            };
+          }
+        }
+
+        const samples = [];
+        for (let i = 0; i < 2; i++) {
+          try {
+            samples.push(await singleProbe(target.url, 5500));
+          } catch (_) {}
+        }
+
+        const finalMs = samples.length ? Math.min(...samples) : warmupMs;
+        return { ok: true, ms: finalMs, warmupMs };
+      }
+
+      // ---------------- IPv6 & WebRTC ----------------
+      async function checkIPv6(runId) {
+        const el = $('diag-ipv6');
+        el.className = 'metric-val muted ellipsis';
+        el.textContent = '...';
+        try {
+          const res = await fetchWithTimeout('https://api6.ipify.org?format=json', { cache: 'no-store' }, 4000);
+          if (runId !== state.runId) return;
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.ip && data.ip.includes(':')) {
+              el.className = 'metric-val good ellipsis';
+              el.textContent = '已连通';
+              el.title = data.ip;
+              el.style.cursor = 'pointer';
+              el.onclick = () => copyText(data.ip);
+              return;
+            }
+          }
+        } catch (_) {}
+        if (runId !== state.runId) return;
+        el.className = 'metric-val muted ellipsis';
+        el.textContent = '仅 IPv4';
+        el.title = '';
+        el.onclick = null;
+        el.style.cursor = 'default';
+      }
+
+      function renderWebRTCStatus() {
+        const el = $('diag-webrtc');
+        const ips = state.webrtcPublicIps;
+        if (ips === null) return;
+        if (ips.length === 0) {
+          el.className = 'metric-val good ellipsis';
+          el.textContent = '无泄漏';
+          el.title = '';
+          return;
+        }
+        const sameAsGlobal = state.globalInfo?.ip && ips.every((ip) => ip === state.globalInfo.ip);
+        el.className = sameAsGlobal ? 'metric-val good ellipsis' : 'metric-val warn ellipsis';
+        el.textContent = sameAsGlobal ? '无泄漏' : ips[0];
+        el.title = ips.join(', ');
+      }
+
+      function checkWebRTC(runId) {
+        const el = $('diag-webrtc');
+        el.className = 'metric-val muted ellipsis';
+        el.textContent = '...';
+        state.webrtcPublicIps = null;
+
+        const RTC = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+        if (!RTC) {
+          state.webrtcPublicIps = [];
+          renderWebRTCStatus();
+          return Promise.resolve();
+        }
+
+        return new Promise((resolve) => {
+          const found = new Set();
+          let settled = false;
+          let pc;
+          try {
+            pc = new RTC({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+            pc.createDataChannel('chk');
+          } catch (_) {
+            state.webrtcPublicIps = [];
+            renderWebRTCStatus();
+            resolve();
+            return;
+          }
+
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try { pc.close(); } catch (_) {}
+            if (runId !== state.runId) {
+              resolve();
+              return;
+            }
+            state.webrtcPublicIps = [...found];
+            renderWebRTCStatus();
+            resolve();
+          };
+
+          const timer = setTimeout(finish, 2600);
+          pc.onicegatheringstatechange = () => {
+            if (pc.iceGatheringState === 'complete') finish();
+          };
+          pc.onicecandidate = (e) => {
+            if (!e?.candidate?.candidate) return;
+            const m = e.candidate.candidate.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+            if (m) {
+              const ip = m[1];
+              const priv =
+                ip.startsWith('10.') ||
+                ip.startsWith('192.168.') ||
+                ip.startsWith('127.') ||
+                /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip) ||
+                ip === '0.0.0.0';
+              if (!priv) found.add(ip);
+            }
+          };
+
+          pc.createOffer()
+            .then((o) => pc.setLocalDescription(o))
+            .catch(finish);
+        });
+      }
+
+      // ---------------- 构建五站一排 ----------------
+      const speedGrid = $('speed-grid');
+      const speedMap = new Map();
+      SPEED_TARGETS.forEach((t) => {
+        const cell = document.createElement('div');
+        cell.className = 'site-cell';
+        cell.title = `点击重测 ${t.name}`;
+        cell.innerHTML = `
+          <div class="site-logo">${LOGOS[t.id] || ''}</div>
+          <span class="site-name">${t.name}</span>
+          <span class="site-ms muted">--</span>
+        `;
+        cell.addEventListener('click', () => runSingleSpeed(t, state.runId));
+        speedGrid.appendChild(cell);
+        speedMap.set(t.id, { cell, ms: cell.querySelector('.site-ms') });
+      });
+
+      function renderIP(prefix, data, failed) {
+        const codeEl = $(`${prefix}-code`);
+        const ipEl = $(`${prefix}-ip`);
+        const zhEl = $(`${prefix}-loc-zh`);
+        const enEl = $(`${prefix}-loc-en`);
+        const ispEl = $(`${prefix}-isp`);
+
+        if (failed || !data) {
+          codeEl.textContent = '--';
+          ipEl.textContent = '获取失败';
+          ipEl.dataset.ip = '';
+          zhEl.textContent = '--';
+          enEl.textContent = '\u00a0';
+          ispEl.textContent = '\u00a0';
+          return;
+        }
+
+        codeEl.textContent = data.code || '--';
+        ipEl.textContent = data.ip;
+        ipEl.dataset.ip = data.ip;
+        zhEl.textContent = data.locZh || '--';
+        zhEl.title = data.locZh || '';
+        enEl.textContent = data.locEn || '\u00a0';
+        enEl.title = data.locEn || '';
+        ispEl.textContent = data.isp || '\u00a0';
+        ispEl.title = data.isp || '';
+
+        if (state.cnInfo?.ip && state.globalInfo?.ip && state.cnInfo.ip === state.globalInfo.ip) {
+          $('cn-code').textContent = '全局';
+        }
+
+        if (prefix === 'global') {
+          const prev = readLS(STORAGE.LAST_IP, '');
+          const nodeEl = $('diag-node');
+          if (!prev) {
+            nodeEl.className = 'metric-val muted ellipsis';
+            nodeEl.textContent = '首次记录';
+          } else if (prev === data.ip) {
+            nodeEl.className = 'metric-val good ellipsis';
+            nodeEl.textContent = '未变动';
+          } else {
+            nodeEl.className = 'metric-val warn ellipsis';
+            nodeEl.textContent = '已切换';
+            nodeEl.title = `上次: ${prev}`;
+          }
+          writeLS(STORAGE.LAST_IP, data.ip);
+          renderWebRTCStatus();
+          updateMap(data.lat, data.lon, data.locZh, data.locEn);
+        }
+      }
+
+      function renderPurity(data) {
+        const scoreEl = $('purity-score');
+        const tagsEl = $('purity-tags');
+
+        if (!data || data.purity === null || data.purity === undefined) {
+          scoreEl.className = 'muted';
+          scoreEl.textContent = '--';
+          tagsEl.innerHTML = '';
+          return;
+        }
+
+        const { purity, riskScore, flags } = data;
+        let tone = 'good';
+        if (riskScore >= 60) tone = 'bad';
+        else if (riskScore >= 25) tone = 'warn';
+
+        scoreEl.className = tone;
+        scoreEl.textContent = `${purity}%`;
+
+        const parts = [];
+        if (flags) {
+          if (flags.isMobile) parts.push('<span>移动</span>');
+          else if (flags.isDatacenter) parts.push('<span class="warn">机房</span>');
+          else parts.push('<span>住宅</span>');
+
+          if (flags.isVpn) parts.push('<span class="warn">VPN</span>');
+          if (flags.isProxy) parts.push('<span class="bad">代理</span>');
+          if (flags.isTor) parts.push('<span class="bad">Tor</span>');
+        }
+        tagsEl.innerHTML = parts.join('<span class="sep">·</span>');
+      }
+
+      async function runSingleSpeed(target, runId) {
+        const ui = speedMap.get(target.id);
+        if (!ui) return;
+        ui.ms.className = 'site-ms muted';
+        ui.ms.textContent = '...';
+        ui.cell.title = `${target.name} 测速中…`;
+
+        const res = await testSiteLatency(target);
+        if (runId !== state.runId) return;
+        state.speeds[target.id] = res;
+
+        if (res.ok) {
+          const ms = res.ms;
+          let tone = 'good';
+          if (ms > 500) tone = 'bad';
+          else if (ms > 250) tone = 'warn';
+          ui.ms.className = `site-ms ${tone}`;
+          ui.ms.textContent = `${ms} ms`;
+          ui.cell.title = `热连接 ${ms} ms（首包 ${res.warmupMs} ms）· 点击重测`;
+        } else {
+          ui.ms.className = 'site-ms bad';
+          ui.ms.textContent = res.error;
+          ui.cell.title = `${target.name} ${res.error} · 点击重测`;
+        }
+      }
+
+      async function refreshPurity() {
+        if (state.purityTarget === 'global') {
+          renderPurity(state.globalInfo);
+          return;
+        }
+        if (state.cnPurity) {
+          renderPurity(state.cnPurity);
+          return;
+        }
+        if (!state.cnInfo?.ip) {
+          renderPurity(null);
+          return;
+        }
+        const myRun = state.runId;
+        $('purity-score').className = 'muted';
+        $('purity-score').textContent = '...';
+        $('purity-tags').innerHTML = '';
+        try {
+          const data = await fetchPurityByIP(state.cnInfo.ip);
+          if (myRun !== state.runId) return;
+          state.cnPurity = data;
+          if (state.purityTarget === 'cn') renderPurity(state.cnPurity);
+        } catch (_) {
+          if (myRun === state.runId && state.purityTarget === 'cn') renderPurity(null);
+        }
+      }
+
+      const formatNow = () => {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      };
+
+      async function runAll() {
+        const myRun = ++state.runId;
+        state.cnPurity = null;
+
+        const btn = $('btn-refresh');
+        btn.classList.add('spinning');
+
+        $('cn-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
+        $('cn-loc-zh').innerHTML = '<span class="skel" style="width:140px;height:14px;"></span>';
+        $('cn-loc-en').textContent = '\u00a0';
+        $('cn-isp').textContent = '\u00a0';
+
+        $('global-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
+        $('global-loc-zh').innerHTML = '<span class="skel" style="width:170px;height:14px;"></span>';
+        $('global-loc-en').innerHTML = '<span class="skel" style="width:150px;height:12px;"></span>';
+        $('global-isp').textContent = '\u00a0';
+
+        $('purity-score').className = 'muted';
+        $('purity-score').textContent = '...';
+        $('purity-tags').innerHTML = '';
+
+        const cnTask = fetchDomesticIPv4()
+          .then((d) => {
+            if (myRun !== state.runId) return;
+            state.cnInfo = d;
+            renderIP('cn', d, false);
+            if (state.purityTarget === 'cn') refreshPurity();
+          })
+          .catch(() => {
+            if (myRun !== state.runId) return;
+            state.cnInfo = null;
+            renderIP('cn', null, true);
+          });
+
+        const globalTask = fetchForeignIPv4()
+          .then((d) => {
+            if (myRun !== state.runId) return;
+            state.globalInfo = d;
+            renderIP('global', d, false);
+            if (state.purityTarget === 'global') renderPurity(d);
+
+            // 若词典未覆盖具体州/市中文名，用坐标后台静默补全中文
+            if (d.needsRefine && Number.isFinite(d.lat) && Number.isFinite(d.lon)) {
+              refineZhPlaceByCoords(d.lat, d.lon, d.countryZh).then((zh) => {
+                if (myRun !== state.runId || !zh) return;
+                d.locZh = zh;
+                $('global-loc-zh').textContent = zh;
+                $('global-loc-zh').title = zh;
+                updateMap(d.lat, d.lon, d.locZh, d.locEn);
+              });
+            }
+          })
+          .catch(() => {
+            if (myRun !== state.runId) return;
+            state.globalInfo = null;
+            renderIP('global', null, true);
+            if (state.purityTarget === 'global') renderPurity(null);
+          });
+
+        await Promise.allSettled([
+          cnTask,
+          globalTask,
+          ...SPEED_TARGETS.map((t) => runSingleSpeed(t, myRun)),
+          checkIPv6(myRun),
+          checkWebRTC(myRun),
+        ]);
+
+        if (myRun === state.runId) {
+          btn.classList.remove('spinning');
+          $('last-updated').textContent = formatNow();
+        }
+      }
+
+      // 事件绑定
+      $('btn-refresh').addEventListener('click', () => runAll());
+
+      $('btn-copy').addEventListener('click', () => {
+        const cn = state.cnInfo ? `${state.cnInfo.ip} (${state.cnInfo.locZh})` : '--';
+        const gl = state.globalInfo
+          ? `${state.globalInfo.ip} (${state.globalInfo.locZh} / ${state.globalInfo.locEn})`
+          : '--';
+        const pu = state.globalInfo?.purity != null ? `${state.globalInfo.purity}%` : '--';
+        const sp = SPEED_TARGETS.map((t) => {
+          const r = state.speeds[t.id];
+          return `${t.name} ${r ? (r.ok ? `${r.ms}ms` : r.error) : '--'}`;
+        }).join(' | ');
+        copyText(`国内: ${cn}\n国外: ${gl}\n纯净度: ${pu}\n测速: ${sp}`);
+      });
+
+      $('btn-theme').addEventListener('click', () => {
+        themeMode = resolveTheme(themeMode) === 'dark' ? 'light' : 'dark';
+        writeLS(STORAGE.THEME, themeMode);
+        applyTheme();
+      });
+
+      ['cn-ip', 'global-ip'].forEach((id) => {
+        $(id).addEventListener('click', () => {
+          const ip = $(id).dataset.ip;
+          if (ip) copyText(ip);
+        });
+      });
+
+      document.querySelectorAll('.text-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.dataset.target;
+          if (state.purityTarget === target) return;
+          state.purityTarget = target;
+          document.querySelectorAll('.text-tab').forEach((b) => {
+            const active = b.dataset.target === target;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', String(active));
+          });
+          refreshPurity();
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          runAll();
+        }
+      });
+
+      window.addEventListener('DOMContentLoaded', () => {
+        initMap();
+        runAll();
+      });
+    })();
+  </script>
+</body>
+</html>
