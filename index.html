@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>IP Status</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     :root {
       --bg: #0c0d10;
@@ -177,12 +177,54 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .ip-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .ip-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ip-status.good { color: var(--green); }
+    .ip-status.warn { color: var(--amber); }
+    .ip-status.bad  { color: var(--red); }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-3);
+      flex-shrink: 0;
+    }
+
+    .ip-status.good .status-dot { background: var(--green); }
+    .ip-status.warn .status-dot { background: var(--amber); }
+    .ip-status.bad  .status-dot { background: var(--red); }
+    .ip-status.pending .status-dot {
+      background: var(--amber);
+      animation: pulse 1s ease-in-out infinite;
     }
 
     .ip-code {
       font-family: var(--font-mono);
       font-size: 11px;
       color: var(--text-3);
+      flex-shrink: 0;
     }
 
     .ip-num {
@@ -195,11 +237,17 @@
       cursor: pointer;
       width: fit-content;
       border-bottom: 1px dashed transparent;
-      transition: border-color 0.14s ease;
+      transition: border-color 0.14s ease, color 0.14s ease;
     }
 
     .ip-num:hover {
       border-bottom-color: var(--text-3);
+    }
+
+    .ip-num.is-error {
+      color: var(--red);
+      font-size: 18px;
+      line-height: 36px;
     }
 
     .ip-geo {
@@ -470,12 +518,13 @@
     .map-fallback {
       position: absolute;
       inset: 0;
-      display: none;
+      display: flex;
       align-items: center;
       justify-content: center;
       font-size: 12px;
       color: var(--text-3);
       background: var(--surface);
+      z-index: 400;
     }
 
     .exit-marker {
@@ -565,12 +614,15 @@
       </div>
     </header>
 
-    <!-- 1. 顶部：国内外 IPv4（含中英文详细地址） -->
+    <!-- 1. 顶部：国内外 IPv4（含中英文详细地址、命中源与真实耗时） -->
     <section class="panel ip-panel" aria-label="IPv4 出口">
       <div class="ip-col">
         <div class="ip-head">
           <span class="ip-label">国内 IPv4</span>
-          <span class="ip-code" id="cn-code">--</span>
+          <div class="ip-meta">
+            <span class="ip-status pending" id="cn-status"><i class="status-dot"></i><span>探测中</span></span>
+            <span class="ip-code" id="cn-code">--</span>
+          </div>
         </div>
         <div class="ip-num" id="cn-ip" title="点击复制">
           <span class="skel" style="width:168px;height:26px;"></span>
@@ -585,7 +637,10 @@
       <div class="ip-col">
         <div class="ip-head">
           <span class="ip-label">国外 IPv4</span>
-          <span class="ip-code" id="global-code">--</span>
+          <div class="ip-meta">
+            <span class="ip-status pending" id="global-status"><i class="status-dot"></i><span>探测中</span></span>
+            <span class="ip-code" id="global-code">--</span>
+          </div>
         </div>
         <div class="ip-num" id="global-ip" title="点击复制">
           <span class="skel" style="width:168px;height:26px;"></span>
@@ -640,16 +695,17 @@
         <span class="map-coords" id="map-coords">--</span>
       </div>
       <div id="exit-map"></div>
-      <div class="map-fallback" id="map-fallback">地图等待坐标定位</div>
+      <div class="map-fallback" id="map-fallback">地图加载中…</div>
     </section>
   </main>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     (() => {
       'use strict';
+
+      const IPV4_RE = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 
       const LOGOS = {
         bilibili: `
@@ -685,17 +741,13 @@
           </svg>`,
       };
 
-      // 常见海外机房/地区中英对照词典（秒出中文，后续再用坐标反向地理补充）
       const PLACE_ZH = {
-        // 日本
         'tokyo': '东京', 'osaka': '大阪', 'osaka prefecture': '大阪府', 'kyoto': '京都',
         'yokohama': '横滨', 'nagoya': '名古屋', 'fukuoka': '福冈', 'sapporo': '札幌',
         'kanagawa': '神奈川', 'saitama': '埼玉', 'chiba': '千叶', 'hyogo': '兵库',
-        // 港澳台新韩
         'hong kong': '香港', 'central': '中环', 'kowloon': '九龙', 'new territories': '新界',
         'taipei': '台北', 'new taipei': '新北', 'taichung': '台中', 'kaohsiung': '高雄', 'taoyuan': '桃园',
         'singapore': '新加坡', 'seoul': '首尔', 'busan': '釜山', 'incheon': '仁川', 'gyeonggi-do': '京畿道',
-        // 美国
         'california': '加利福尼亚', 'los angeles': '洛杉矶', 'san jose': '圣何塞', 'san francisco': '旧金山',
         'santa clara': '圣克拉拉', 'fremont': '弗里蒙特', 'palo alto': '帕洛阿尔托', 'mountain view': '山景城',
         'new york': '纽约', 'virginia': '弗吉尼亚', 'ashburn': '阿什本', 'washington': '华盛顿',
@@ -704,7 +756,6 @@
         'florida': '佛罗里达', 'miami': '迈阿密', 'georgia': '佐治亚', 'atlanta': '亚特兰大',
         'new jersey': '新泽西', 'newark': '纽瓦克', 'nevada': '内华达', 'las vegas': '拉斯维加斯',
         'arizona': '亚利桑那', 'phoenix': '菲尼克斯', 'massachusetts': '马萨诸塞', 'boston': '波士顿',
-        // 欧洲与大洋洲与北美
         'england': '英格兰', 'london': '伦敦', 'manchester': '曼彻斯特',
         'hesse': '黑森', 'frankfurt': '法兰克福', 'frankfurt am main': '法兰克福', 'berlin': '柏林', 'munich': '慕尼黑', 'bavaria': '巴伐利亚',
         'north holland': '北荷兰', 'amsterdam': '阿姆斯特丹', 'rotterdam': '鹿特丹',
@@ -735,12 +786,14 @@
 
       const state = {
         runId: 0,
+        runController: null,
         purityTarget: 'global',
         cnInfo: null,
         globalInfo: null,
         cnPurity: null,
         webrtcPublicIps: null,
         speeds: {},
+        pendingMapTarget: null,
       };
 
       let regionNamesZh = null;
@@ -780,9 +833,11 @@
       };
 
       const dedupeJoin = (arr) =>
-        arr.filter((v, i, a) => v && typeof v === 'string' && v.trim() && a.indexOf(v) === i).join(' · ');
+        arr.filter((v, i, a) => v && typeof v === 'string' && v.trim() && a.indexOf(v.trim()) === i)
+           .map((v) => v.trim())
+           .join(' · ');
 
-      const isIPv4 = (ip) => typeof ip === 'string' && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip.trim());
+      const isIPv4 = (ip) => typeof ip === 'string' && IPV4_RE.test(ip.trim());
 
       const readLS = (k, def = '') => {
         try { return localStorage.getItem(k) ?? def; } catch (_) { return def; }
@@ -790,6 +845,8 @@
       const writeLS = (k, v) => {
         try { localStorage.setItem(k, v); } catch (_) {}
       };
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
       // 主题
       let themeMode = readLS(STORAGE.THEME, 'auto');
@@ -843,35 +900,102 @@
         }
       };
 
-      // ---------------- Leaflet 地图（ArcGIS 无 Key 瓦片） ----------------
+      // ---------------- 异步双 CDN Leaflet 地图（绝不阻塞 IP 首屏查询） ----------------
       let mapInstance = null;
       let mapMarker = null;
+      let leafletPromise = null;
 
-      function initMap() {
-        const fallback = $('map-fallback');
-        if (typeof window.L === 'undefined') {
-          fallback.style.display = 'flex';
-          fallback.textContent = '地图组件未加载';
-          return;
-        }
-        try {
-          mapInstance = window.L.map('exit-map', {
-            zoomControl: true,
-            attributionControl: true,
-            scrollWheelZoom: false,
-          }).setView([35.68, 139.69], 3);
+      function loadScriptOnce(src, timeoutMs = 6000) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          let done = false;
+          const finish = (ok, err) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            ok ? resolve() : reject(err);
+          };
+          const timer = setTimeout(() => {
+            s.remove();
+            finish(false, new Error('timeout'));
+          }, timeoutMs);
+          s.src = src;
+          s.async = true;
+          s.onload = () => finish(true);
+          s.onerror = () => {
+            s.remove();
+            finish(false, new Error('error'));
+          };
+          document.head.appendChild(s);
+        });
+      }
 
-          window.L.tileLayer(
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-            {
-              maxZoom: 18,
-              attribution: 'Esri',
+      async function ensureMapReady() {
+        if (mapInstance) return true;
+        if (!leafletPromise) {
+          leafletPromise = (async () => {
+            if (typeof window.L === 'undefined') {
+              const cdns = [
+                'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',
+                'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+              ];
+              for (const url of cdns) {
+                try {
+                  await loadScriptOnce(url, 5500);
+                  if (typeof window.L !== 'undefined') break;
+                } catch (_) {}
+              }
             }
-          ).addTo(mapInstance);
-        } catch (_) {
-          fallback.style.display = 'flex';
-          fallback.textContent = '地图初始化失败';
+            const fallback = $('map-fallback');
+            if (typeof window.L === 'undefined') {
+              fallback.style.display = 'flex';
+              fallback.textContent = '地图组件加载失败';
+              return false;
+            }
+            try {
+              mapInstance = window.L.map('exit-map', {
+                zoomControl: true,
+                attributionControl: true,
+                scrollWheelZoom: false,
+              }).setView([35.68, 139.69], 3);
+
+              window.L.tileLayer(
+                'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+                { maxZoom: 18, attribution: 'Esri' }
+              ).addTo(mapInstance);
+
+              fallback.style.display = 'none';
+              if (state.pendingMapTarget) {
+                const { lat, lon, labelZh, labelEn } = state.pendingMapTarget;
+                applyMapView(lat, lon, labelZh, labelEn);
+              }
+              return true;
+            } catch (_) {
+              fallback.style.display = 'flex';
+              fallback.textContent = '地图初始化失败';
+              return false;
+            }
+          })();
         }
+        return leafletPromise;
+      }
+
+      function applyMapView(lat, lon, labelZh, labelEn) {
+        if (!mapInstance || typeof window.L === 'undefined') return;
+        mapInstance.setView([lat, lon], 10, { animate: true });
+        const icon = window.L.divIcon({
+          className: '',
+          html: '<div class="exit-marker"></div>',
+          iconSize: [12, 12],
+          iconAnchor: [6, 6],
+        });
+        if (mapMarker) {
+          mapMarker.setLatLng([lat, lon]);
+        } else {
+          mapMarker = window.L.marker([lat, lon], { icon }).addTo(mapInstance);
+        }
+        const tip = [labelZh, labelEn].filter(Boolean).join('<br/>');
+        if (tip) mapMarker.bindPopup(tip, { closeButton: false });
       }
 
       function updateMap(lat, lon, labelZh, labelEn) {
@@ -883,171 +1007,375 @@
         }
         coordsEl.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
         labelEl.textContent = labelZh || '出口定位';
-
-        if (!mapInstance || typeof window.L === 'undefined') return;
-        mapInstance.setView([lat, lon], 10, { animate: true });
-
-        const icon = window.L.divIcon({
-          className: '',
-          html: '<div class="exit-marker"></div>',
-          iconSize: [12, 12],
-          iconAnchor: [6, 6],
-        });
-
-        if (mapMarker) {
-          mapMarker.setLatLng([lat, lon]);
+        state.pendingMapTarget = { lat, lon, labelZh, labelEn };
+        if (mapInstance) {
+          applyMapView(lat, lon, labelZh, labelEn);
         } else {
-          mapMarker = window.L.marker([lat, lon], { icon }).addTo(mapInstance);
+          ensureMapReady();
         }
-        const tip = [labelZh, labelEn].filter(Boolean).join('<br/>');
-        if (tip) mapMarker.bindPopup(tip, { closeButton: false });
       }
 
-      // 网络请求
-      const fetchWithTimeout = async (url, options = {}, timeoutMs = 7000) => {
+      // ---------------- 底层高精度计时请求原语 ----------------
+      function withCacheBust(url) {
+        const sep = url.includes('?') ? '&' : '?';
+        return `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      }
+
+      function linkSignals(externalSignal, timeoutMs) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          return await fetch(url, { ...options, signal: controller.signal });
-        } finally {
-          clearTimeout(timer);
+        const timer = setTimeout(() => controller.abort('TIMEOUT'), timeoutMs);
+        const onExt = () => controller.abort('CANCELLED');
+        if (externalSignal) {
+          if (externalSignal.aborted) {
+            controller.abort('CANCELLED');
+          } else {
+            externalSignal.addEventListener('abort', onExt, { once: true });
+          }
         }
-      };
+        const cleanup = () => {
+          clearTimeout(timer);
+          if (externalSignal) externalSignal.removeEventListener('abort', onExt);
+        };
+        return { controller, cleanup };
+      }
 
-      const fetchJSON = async (url, timeoutMs = 7000) => {
-        const res = await fetchWithTimeout(url, { cache: 'no-store' }, timeoutMs);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      };
+      async function fetchTimed(url, { type = 'json', timeoutMs = 4500, signal, mode = 'cors' } = {}) {
+        const { controller, cleanup } = linkSignals(signal, timeoutMs);
+        const targetUrl = withCacheBust(url);
+        const t0 = performance.now();
+        try {
+          const res = await fetch(targetUrl, {
+            method: 'GET',
+            mode,
+            cache: 'no-store',
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            signal: controller.signal,
+          });
+          if (mode !== 'no-cors' && !res.ok) {
+            const ms = Math.max(1, Math.round(performance.now() - t0));
+            throw { code: 'http_error', status: res.status, ms };
+          }
+          let body = null;
+          if (mode !== 'no-cors') {
+            body = type === 'text' ? await res.text() : await res.json();
+          }
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          return { body, ms };
+        } catch (err) {
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          if (err?.code) throw err;
+          if (controller.signal.aborted) {
+            const reason = controller.signal.reason;
+            throw { code: reason === 'CANCELLED' ? 'cancelled' : 'timeout', ms };
+          }
+          throw { code: 'network_blocked', ms, message: err?.message || 'fetch failed' };
+        } finally {
+          cleanup();
+        }
+      }
 
-      const loadJSONP = (baseUrl, timeoutMs = 6000) =>
-        new Promise((resolve, reject) => {
+      function loadJSONPTimed(baseUrl, { timeoutMs = 4500, signal } = {}) {
+        return new Promise((resolve, reject) => {
+          if (signal?.aborted) {
+            reject({ code: 'cancelled', ms: 0 });
+            return;
+          }
           const cbName = `__ipJsonp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           const script = document.createElement('script');
+          const t0 = performance.now();
           let settled = false;
 
+          const disarmCallback = () => {
+            // 留空函数防止迟到的 JSONP 回调报 ReferenceError
+            window[cbName] = () => {};
+            setTimeout(() => {
+              try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+            }, 15000);
+          };
+
           const cleanup = () => {
-            try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+            clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
             if (script.parentNode) script.parentNode.removeChild(script);
           };
 
-          const timer = setTimeout(() => {
+          const finish = (ok, payload) => {
             if (settled) return;
             settled = true;
             cleanup();
-            reject(new Error('Timeout'));
+            if (!ok) disarmCallback();
+            else {
+              try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+            }
+            ok ? resolve(payload) : reject(payload);
+          };
+
+          const onAbort = () => finish(false, { code: 'cancelled', ms: Math.round(performance.now() - t0) });
+          if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+          const timer = setTimeout(() => {
+            finish(false, { code: 'timeout', ms: Math.round(performance.now() - t0) });
           }, timeoutMs);
 
           window[cbName] = (data) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            cleanup();
-            resolve(data);
+            const ms = Math.max(1, Math.round(performance.now() - t0));
+            finish(true, { body: data, ms });
           };
 
           script.onerror = () => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            cleanup();
-            reject(new Error('Error'));
+            finish(false, { code: 'network_blocked', ms: Math.round(performance.now() - t0) });
           };
 
           const sep = baseUrl.includes('?') ? '&' : '?';
           script.src = `${baseUrl}${sep}callback=${cbName}&_t=${Date.now()}`;
+          script.async = true;
+          script.referrerPolicy = 'no-referrer';
           document.head.appendChild(script);
         });
-
-      // 通过坐标异步补全中文精确地名（当词典未覆盖小城市时自动生效）
-      async function refineZhPlaceByCoords(lat, lon, fallbackCountryZh) {
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-        try {
-          const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=10&accept-language=zh-CN`;
-          const data = await fetchJSON(url, 4500);
-          const a = data?.address;
-          if (!a) return null;
-          const country = a.country || fallbackCountryZh || '';
-          const state = a.state || a.province || a.region || '';
-          const city = a.city || a.town || a.county || a.municipality || '';
-          const joined = dedupeJoin([country, state, city]);
-          return joined || null;
-        } catch (_) {
-          return null;
-        }
       }
 
-      // ---------------- 国内 IPv4 ----------------
-      async function fetchDomesticIPv4() {
-        try {
-          const data = await loadJSONP('https://whois.pconline.com.cn/ipJson.jsp', 6000);
-          if (data && isIPv4(data.ip)) {
-            const addr = (data.addr || '').trim();
-            const isChina = Boolean(data.pro) || /中国|电信|联通|移动|铁通|广电|省|市/.test(addr);
-            const parts = [isChina ? '中国' : '', data.pro, data.city, data.region];
-            const locZh = dedupeJoin(parts) || addr || '--';
+      async function queryOneSource(source, timeoutMs, signal) {
+        const res = source.transport === 'jsonp'
+          ? await loadJSONPTimed(source.url, { timeoutMs, signal })
+          : await fetchTimed(source.url, { type: source.type || 'json', timeoutMs, signal });
+
+        const parsed = source.parse(res.body);
+        if (!parsed || !isIPv4(parsed.ip)) {
+          throw { code: 'invalid_payload', source: source.name, ms: res.ms };
+        }
+        return {
+          ...parsed,
+          ip: parsed.ip.trim(),
+          source: source.name,
+          latencyMs: res.ms,
+          bareIp: Boolean(source.bareIp),
+        };
+      }
+
+      /**
+       * 多源竞速引擎：
+       * - 并发探测所有源，首个合法 IPv4 立即回调 onPreliminary（如果是纯 IP 源）或直接胜出
+       * - 拿到完整地理信息后立即取消其余慢请求，释放连接
+       * - 首轮全挂时自动触发冷启动重试（放宽超时）
+       */
+      async function raceSources(sources, { parentSignal, onState, onPreliminary } = {}) {
+        const attempts = [
+          { timeoutMs: 3200, label: '探测中' },
+          { timeoutMs: 6500, label: '冷启动重试' },
+        ];
+
+        const tStart = performance.now();
+        let lastErrors = [];
+
+        for (let idx = 0; idx < attempts.length; idx++) {
+          if (parentSignal?.aborted) throw { code: 'cancelled', errors: [] };
+          const { timeoutMs, label } = attempts[idx];
+          onState?.(idx === 0 ? 'pending' : 'retrying', label);
+
+          const raceCtrl = new AbortController();
+          const onParentAbort = () => raceCtrl.abort('CANCELLED');
+          parentSignal?.addEventListener('abort', onParentAbort, { once: true });
+
+          try {
+            const winner = await new Promise((resolve, reject) => {
+              let remaining = sources.length;
+              let bareWinner = null;
+              let bareWaitTimer = null;
+              let settled = false;
+              const errors = [];
+
+              const finishWin = (res) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(bareWaitTimer);
+                raceCtrl.abort('CANCELLED');
+                resolve({
+                  ...res,
+                  retries: idx,
+                  totalMs: Math.max(res.latencyMs, Math.round(performance.now() - tStart)),
+                  failedSources: errors,
+                });
+              };
+
+              const finishFail = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(bareWaitTimer);
+                if (bareWinner) {
+                  finishWin(bareWinner);
+                } else {
+                  reject(errors);
+                }
+              };
+
+              sources.forEach((src) => {
+                queryOneSource(src, timeoutMs, raceCtrl.signal)
+                  .then((res) => {
+                    if (settled) return;
+                    if (!res.bareIp) {
+                      finishWin(res);
+                    } else if (!bareWinner) {
+                      bareWinner = res;
+                      onPreliminary?.(res);
+                      // 纯 IP 先秒出，再给完整地理源最多 1.6s 窗口补全
+                      bareWaitTimer = setTimeout(() => finishWin(bareWinner), 1600);
+                    }
+                  })
+                  .catch((err) => {
+                    if (!settled && err?.code !== 'cancelled') {
+                      errors.push({ source: src.name, code: err?.code || 'unknown', ms: err?.ms || 0 });
+                    }
+                  })
+                  .finally(() => {
+                    remaining -= 1;
+                    if (remaining === 0 && !settled) {
+                      finishFail();
+                    }
+                  });
+              });
+            });
+
+            return winner;
+          } catch (errors) {
+            lastErrors = Array.isArray(errors) ? errors : [errors];
+            if (parentSignal?.aborted) throw { code: 'cancelled', errors: lastErrors };
+          } finally {
+            parentSignal?.removeEventListener('abort', onParentAbort);
+          }
+        }
+
+        const codes = lastErrors.map((e) => e.code);
+        let code = 'network_blocked';
+        if (codes.length && codes.every((c) => c === 'timeout')) code = 'timeout';
+        else if (codes.includes('timeout')) code = 'timeout';
+        else if (codes.includes('invalid_payload')) code = 'invalid_payload';
+
+        throw {
+          code,
+          totalMs: Math.round(performance.now() - tStart),
+          errors: lastErrors,
+        };
+      }
+
+      // ---------------- 国内 IPv4 多源定义（全选 .cn / 大厂直连域名） ----------------
+      const DOMESTIC_SOURCES = [
+        {
+          name: '百度云',
+          url: 'https://qifu-api.baidubce.com/ip/local/geo/v1/district',
+          transport: 'fetch',
+          type: 'json',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            const d = raw.data || {};
+            const isChina = (d.country || '').includes('中国') || (d.areacode || '').toUpperCase() === 'CN';
+            return {
+              ip: raw.ip,
+              locZh: dedupeJoin([d.country, d.prov, d.city, d.district]) || '中国',
+              locEn: isChina ? 'China Direct' : '',
+              isp: d.isp || d.owner || (isChina ? '国内直连' : '代理出口'),
+              code: isChina ? 'CN' : (d.areacode || 'PROXY').toUpperCase(),
+            };
+          },
+        },
+        {
+          name: 'Speedtest',
+          url: 'https://forge.speedtest.cn/api/location/info',
+          transport: 'fetch',
+          type: 'json',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            const isChina = (raw.country || '').includes('中国');
+            return {
+              ip: raw.ip,
+              locZh: dedupeJoin([raw.country, raw.province, raw.city, raw.distinct]) || '中国',
+              locEn: isChina ? 'China Direct' : '',
+              isp: raw.isp || (isChina ? '国内直连' : '代理出口'),
+              code: isChina ? 'CN' : (raw.country_code || 'PROXY').toUpperCase(),
+            };
+          },
+        },
+        {
+          name: '腾讯',
+          url: 'https://r.inews.qq.com/api/ip2city?otype=jsonp',
+          transport: 'jsonp',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            const isChina = (raw.country || '').includes('中国') || Boolean(raw.province);
+            return {
+              ip: raw.ip,
+              locZh: dedupeJoin([raw.country || (isChina ? '中国' : ''), raw.province, raw.city]) || '中国',
+              locEn: isChina ? 'China Direct' : '',
+              isp: raw.isp || (isChina ? '国内直连' : '代理出口'),
+              code: isChina ? 'CN' : 'PROXY',
+            };
+          },
+        },
+        {
+          name: '太平洋',
+          url: 'https://whois.pconline.com.cn/ipJson.jsp',
+          transport: 'jsonp',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            const addr = (raw.addr || '').trim();
+            const isChina = Boolean(raw.pro) || /中国|电信|联通|移动|铁通|广电|省|市/.test(addr);
+            const parts = [isChina ? '中国' : '', raw.pro, raw.city, raw.region];
             let isp = '';
             const m = addr.match(/(电信|联通|移动|铁通|广电|教育网|阿里云|腾讯云|华为云)/);
             if (m) isp = `中国${m[1]}`;
-            else if (addr && data.pro) {
-              isp = addr.replace(data.pro || '', '').replace(data.city || '', '').trim();
+            else if (addr && raw.pro) {
+              isp = addr.replace(raw.pro || '', '').replace(raw.city || '', '').trim();
             }
             return {
-              ip: data.ip.trim(),
-              locZh,
+              ip: raw.ip,
+              locZh: dedupeJoin(parts) || addr || '--',
               locEn: isChina ? 'China Direct' : '',
               isp: isp || (isChina ? '国内直连' : '代理出口'),
               code: isChina ? 'CN' : 'PROXY',
             };
-          }
-        } catch (_) {}
-
-        try {
-          const data = await fetchJSON('https://forge.speedtest.cn/api/location/info', 5500);
-          if (data && isIPv4(data.ip)) {
-            const isChina = (data.country || '').includes('中国');
+          },
+        },
+        {
+          name: 'IPW',
+          url: 'https://4.ipw.cn',
+          transport: 'fetch',
+          type: 'text',
+          bareIp: true,
+          parse(raw) {
+            const ip = typeof raw === 'string' ? raw.trim() : '';
+            if (!isIPv4(ip)) return null;
             return {
-              ip: data.ip.trim(),
-              locZh: dedupeJoin([data.country, data.province, data.city]) || '中国',
+              ip,
+              locZh: '归属地补全中…',
+              locEn: 'China Direct',
+              isp: '',
+              code: 'CN',
+            };
+          },
+        },
+      ];
+
+      async function enrichDomesticGeoByIP(ip, signal) {
+        try {
+          const { body } = await fetchTimed(
+            `https://qifu-api.baidubce.com/ip/geo/v1/district?ip=${encodeURIComponent(ip)}`,
+            { timeoutMs: 4000, signal }
+          );
+          const d = body?.data;
+          if (d) {
+            const isChina = (d.country || '').includes('中国') || (d.areacode || '').toUpperCase() === 'CN';
+            return {
+              locZh: dedupeJoin([d.country, d.prov, d.city, d.district]) || '中国',
               locEn: isChina ? 'China Direct' : '',
-              isp: data.isp || '国内直连',
-              code: isChina ? 'CN' : 'PROXY',
+              isp: d.isp || d.owner || (isChina ? '国内直连' : '代理出口'),
+              code: isChina ? 'CN' : (d.areacode || 'PROXY').toUpperCase(),
             };
           }
-        } catch (_) {}
-
-        try {
-          const data = await fetchJSON('https://myip.ipip.net/json', 5500);
-          if (data?.ret === 'ok' && isIPv4(data?.data?.ip)) {
-            const arr = Array.isArray(data.data.location) ? data.data.location.filter(Boolean) : [];
-            const isChina = (arr[0] || '').includes('中国');
-            return {
-              ip: data.data.ip.trim(),
-              locZh: dedupeJoin(arr.slice(0, 3)) || '中国',
-              locEn: isChina ? 'China Direct' : '',
-              isp: arr[arr.length - 1] || '',
-              code: isChina ? 'CN' : 'PROXY',
-            };
-          }
-        } catch (_) {}
-
-        throw new Error('获取失败');
-      }
-
-      // ---------------- 国外 IPv4 + 中英文地区 + 坐标 + 纯净度 ----------------
-      async function fetchForeignIPv4Address() {
-        try {
-          const data = await fetchJSON('https://api.ipify.org?format=json', 6000);
-          if (isIPv4(data?.ip)) return data.ip.trim();
-        } catch (_) {}
-        try {
-          const res = await fetchWithTimeout('https://api-ipv4.ip.sb/ip', { cache: 'no-store' }, 6000);
-          const ip = (await res.text()).trim();
-          if (isIPv4(ip)) return ip;
         } catch (_) {}
         return null;
       }
 
+      // ---------------- 国外 IPv4 多源定义 ----------------
       function buildBilingualGeo(cc, rawCountry, rawState, rawCity) {
         const cZh = countryZh(cc, rawCountry);
         const sZh = translatePlaceZh(rawState);
@@ -1095,32 +1423,121 @@
         };
       }
 
-      async function fetchPurityByIP(ip) {
+      const FOREIGN_SOURCES = [
+        {
+          name: 'ipquery',
+          url: 'https://api.ipquery.io/?format=json',
+          transport: 'fetch',
+          type: 'json',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            return parseIpQueryData(raw);
+          },
+        },
+        {
+          name: 'ip.sb',
+          url: 'https://api-ipv4.ip.sb/geoip',
+          transport: 'fetch',
+          type: 'json',
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            const geo = buildBilingualGeo(raw.country_code, raw.country, raw.region, raw.city);
+            const lat = Number(raw.latitude);
+            const lon = Number(raw.longitude);
+            return {
+              ip: raw.ip,
+              code: (raw.country_code || '--').toUpperCase(),
+              locZh: geo.locZh,
+              locEn: geo.locEn,
+              countryZh: geo.countryZh,
+              needsRefine: geo.needsRefine,
+              lat: Number.isFinite(lat) ? lat : null,
+              lon: Number.isFinite(lon) ? lon : null,
+              isp: [raw.asn ? `AS${raw.asn}` : '', raw.isp || raw.organization].filter(Boolean).join(' · '),
+              riskScore: null,
+              purity: null,
+              flags: null,
+            };
+          },
+        },
+        {
+          name: 'ipwho.is',
+          url: 'https://ipwho.is/',
+          transport: 'fetch',
+          type: 'json',
+          parse(raw) {
+            if (!raw?.success || !isIPv4(raw.ip)) return null;
+            const geo = buildBilingualGeo(raw.country_code, raw.country, raw.region, raw.city);
+            const lat = Number(raw.latitude);
+            const lon = Number(raw.longitude);
+            return {
+              ip: raw.ip,
+              code: (raw.country_code || '--').toUpperCase(),
+              locZh: geo.locZh,
+              locEn: geo.locEn,
+              countryZh: geo.countryZh,
+              needsRefine: geo.needsRefine,
+              lat: Number.isFinite(lat) ? lat : null,
+              lon: Number.isFinite(lon) ? lon : null,
+              isp: [raw.connection?.asn ? `AS${raw.connection.asn}` : '', raw.connection?.isp || raw.connection?.org].filter(Boolean).join(' · '),
+              riskScore: null,
+              purity: null,
+              flags: null,
+            };
+          },
+        },
+        {
+          name: 'ipify',
+          url: 'https://api4.ipify.org?format=json',
+          transport: 'fetch',
+          type: 'json',
+          bareIp: true,
+          parse(raw) {
+            if (!raw || !isIPv4(raw.ip)) return null;
+            return {
+              ip: raw.ip,
+              code: '--',
+              locZh: '地理信息补全中…',
+              locEn: '',
+              countryZh: '',
+              needsRefine: false,
+              lat: null,
+              lon: null,
+              isp: '',
+              riskScore: null,
+              purity: null,
+              flags: null,
+            };
+          },
+        },
+      ];
+
+      async function fetchPurityByIP(ip, signal) {
         try {
           const url = ip
             ? `https://api.ipquery.io/${encodeURIComponent(ip)}?format=json`
             : 'https://api.ipquery.io/?format=json';
-          const data = await fetchJSON(url, 7000);
-          if (data?.ip && data?.risk) return parseIpQueryData(data);
+          const { body } = await fetchTimed(url, { timeoutMs: 6500, signal });
+          if (body?.ip && body?.risk) return parseIpQueryData(body);
         } catch (_) {}
 
         try {
           const url = ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : 'https://ipwho.is/';
-          const data = await fetchJSON(url, 6500);
-          if (data?.success && isIPv4(data?.ip)) {
-            const geo = buildBilingualGeo(data.country_code, data.country, data.region, data.city);
-            const lat = Number(data.latitude);
-            const lon = Number(data.longitude);
+          const { body } = await fetchTimed(url, { timeoutMs: 5500, signal });
+          if (body?.success && isIPv4(body?.ip)) {
+            const geo = buildBilingualGeo(body.country_code, body.country, body.region, body.city);
+            const lat = Number(body.latitude);
+            const lon = Number(body.longitude);
             return {
-              ip: data.ip,
-              code: (data.country_code || '--').toUpperCase(),
+              ip: body.ip,
+              code: (body.country_code || '--').toUpperCase(),
               locZh: geo.locZh,
               locEn: geo.locEn,
               countryZh: geo.countryZh,
               needsRefine: geo.needsRefine,
               lat: Number.isFinite(lat) ? lat : null,
               lon: Number.isFinite(lon) ? lon : null,
-              isp: [data.connection?.asn ? `AS${data.connection.asn}` : '', data.connection?.isp || data.connection?.org].filter(Boolean).join(' · '),
+              isp: [body.connection?.asn ? `AS${body.connection.asn}` : '', body.connection?.isp || body.connection?.org].filter(Boolean).join(' · '),
               riskScore: null,
               purity: null,
               flags: null,
@@ -1128,103 +1545,74 @@
           }
         } catch (_) {}
 
+        throw new Error('详情补全失败');
+      }
+
+      async function refineZhPlaceByCoords(lat, lon, fallbackCountryZh, signal) {
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
         try {
-          const data = await fetchJSON('https://api-ipv4.ip.sb/geoip', 6000);
-          if (isIPv4(data?.ip)) {
-            const geo = buildBilingualGeo(data.country_code, data.country, data.region, data.city);
-            const lat = Number(data.latitude);
-            const lon = Number(data.longitude);
-            return {
-              ip: data.ip,
-              code: (data.country_code || '--').toUpperCase(),
-              locZh: geo.locZh,
-              locEn: geo.locEn,
-              countryZh: geo.countryZh,
-              needsRefine: geo.needsRefine,
-              lat: Number.isFinite(lat) ? lat : null,
-              lon: Number.isFinite(lon) ? lon : null,
-              isp: [data.asn ? `AS${data.asn}` : '', data.isp || data.organization].filter(Boolean).join(' · '),
-              riskScore: null,
-              purity: null,
-              flags: null,
-            };
-          }
-        } catch (_) {}
-
-        throw new Error('获取失败');
+          const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=10&accept-language=zh-CN`;
+          const { body } = await fetchTimed(url, { timeoutMs: 4500, signal });
+          const a = body?.address;
+          if (!a) return null;
+          const country = a.country || fallbackCountryZh || '';
+          const state = a.state || a.province || a.region || '';
+          const city = a.city || a.town || a.county || a.municipality || '';
+          return dedupeJoin([country, state, city]) || null;
+        } catch (_) {
+          return null;
+        }
       }
 
-      async function fetchForeignIPv4() {
-        try {
-          const direct = await fetchJSON('https://api.ipquery.io/?format=json', 7000);
-          if (direct?.ip && direct?.risk) {
-            if (isIPv4(direct.ip)) return parseIpQueryData(direct);
-            const ipv4 = await fetchForeignIPv4Address();
-            if (ipv4) return fetchPurityByIP(ipv4);
-          }
-        } catch (_) {}
-
-        const ipv4 = await fetchForeignIPv4Address();
-        return fetchPurityByIP(ipv4);
-      }
-
-      // ---------------- 精准测速：预热建连 + 两次复测取最优 RTT ----------------
-      async function singleProbe(url, timeoutMs) {
-        const sep = url.includes('?') ? '&' : '?';
-        const fullUrl = `${url}${sep}_t=${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        const start = performance.now();
-        await fetchWithTimeout(
-          fullUrl,
-          { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' },
-          timeoutMs
-        );
-        return Math.max(1, Math.round(performance.now() - start));
-      }
-
-      async function testSiteLatency(target) {
+      // ---------------- 精准测速：1次预热建连 + 2次热采样取最小 RTT ----------------
+      async function testSiteLatency(target, signal) {
         let warmupMs;
         try {
-          warmupMs = await singleProbe(target.url, 8000);
-        } catch (_) {
+          const r1 = await fetchTimed(target.url, { mode: 'no-cors', timeoutMs: 6500, signal });
+          warmupMs = r1.ms;
+        } catch (err1) {
+          if (err1?.code === 'cancelled') return { ok: false, cancelled: true };
           try {
-            warmupMs = await singleProbe(target.url, 7000);
-          } catch (retryErr) {
+            const rRetry = await fetchTimed(target.url, { mode: 'no-cors', timeoutMs: 6500, signal });
+            warmupMs = rRetry.ms;
+          } catch (err2) {
+            if (err2?.code === 'cancelled') return { ok: false, cancelled: true };
             return {
               ok: false,
-              error: retryErr?.name === 'AbortError' ? '超时' : '不可达',
+              error: err2?.code === 'timeout' ? '超时' : '不可达',
             };
           }
         }
 
         const samples = [];
         for (let i = 0; i < 2; i++) {
+          if (signal?.aborted) return { ok: false, cancelled: true };
           try {
-            samples.push(await singleProbe(target.url, 5500));
+            const r = await fetchTimed(target.url, { mode: 'no-cors', timeoutMs: 4500, signal });
+            samples.push(r.ms);
           } catch (_) {}
         }
 
         const finalMs = samples.length ? Math.min(...samples) : warmupMs;
-        return { ok: true, ms: finalMs, warmupMs };
+        const jitter = samples.length >= 2 ? Math.abs(samples[0] - samples[1]) : 0;
+        return { ok: true, ms: finalMs, warmupMs, jitter };
       }
 
       // ---------------- IPv6 & WebRTC ----------------
-      async function checkIPv6(runId) {
+      async function checkIPv6(runId, signal) {
         const el = $('diag-ipv6');
         el.className = 'metric-val muted ellipsis';
         el.textContent = '...';
         try {
-          const res = await fetchWithTimeout('https://api6.ipify.org?format=json', { cache: 'no-store' }, 4000);
+          const { body } = await fetchTimed('https://api6.ipify.org?format=json', { timeoutMs: 3800, signal });
           if (runId !== state.runId) return;
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.ip && data.ip.includes(':')) {
-              el.className = 'metric-val good ellipsis';
-              el.textContent = '已连通';
-              el.title = data.ip;
-              el.style.cursor = 'pointer';
-              el.onclick = () => copyText(data.ip);
-              return;
-            }
+          if (body?.ip && body.ip.includes(':')) {
+            el.className = 'metric-val good ellipsis';
+            el.textContent = '已连通';
+            el.title = body.ip;
+            el.style.cursor = 'pointer';
+            el.onclick = () => copyText(body.ip);
+            return;
           }
         } catch (_) {}
         if (runId !== state.runId) return;
@@ -1299,7 +1687,7 @@
           pc.onicecandidate = (e) => {
             if (!e?.candidate?.candidate) return;
             const m = e.candidate.candidate.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
-            if (m) {
+            if (m && isIPv4(m[1])) {
               const ip = m[1];
               const priv =
                 ip.startsWith('10.') ||
@@ -1329,27 +1717,58 @@
           <span class="site-name">${t.name}</span>
           <span class="site-ms muted">--</span>
         `;
-        cell.addEventListener('click', () => runSingleSpeed(t, state.runId));
+        cell.addEventListener('click', () => runSingleSpeed(t, state.runId, state.runController?.signal));
         speedGrid.appendChild(cell);
         speedMap.set(t.id, { cell, ms: cell.querySelector('.site-ms') });
       });
 
-      function renderIP(prefix, data, failed) {
+      // ---------------- 状态与渲染辅助 ----------------
+      function setIPStatus(prefix, tone, text, title = '') {
+        const el = $(`${prefix}-status`);
+        el.className = `ip-status ${tone}`;
+        el.innerHTML = `<i class="status-dot"></i><span>${text}</span>`;
+        el.title = title || text;
+      }
+
+      function errorCodeToLabel(code) {
+        if (code === 'timeout') return '请求超时';
+        if (code === 'invalid_payload') return '返回异常';
+        return '网络拦截';
+      }
+
+      function renderIP(prefix, data, errInfo) {
         const codeEl = $(`${prefix}-code`);
         const ipEl = $(`${prefix}-ip`);
         const zhEl = $(`${prefix}-loc-zh`);
         const enEl = $(`${prefix}-loc-en`);
         const ispEl = $(`${prefix}-isp`);
 
-        if (failed || !data) {
+        if (errInfo || !data) {
+          const reason = errorCodeToLabel(errInfo?.code);
+          const detail = (errInfo?.errors || []).map((e) => `${e.source}:${e.code}`).join(' / ');
+          setIPStatus(prefix, 'bad', reason, detail ? `失败明细: ${detail}` : reason);
           codeEl.textContent = '--';
-          ipEl.textContent = '获取失败';
+          ipEl.textContent = `${reason} · 点击重试`;
+          ipEl.classList.add('is-error');
           ipEl.dataset.ip = '';
+          ipEl.title = '点击单独重试查询';
           zhEl.textContent = '--';
           enEl.textContent = '\u00a0';
           ispEl.textContent = '\u00a0';
           return;
         }
+
+        ipEl.classList.remove('is-error');
+        ipEl.title = '点击复制';
+
+        const ms = data.latencyMs;
+        let tone = 'good';
+        if (ms > 1200) tone = 'bad';
+        else if (ms > 500) tone = 'warn';
+
+        const retryTip = data.retries ? `（第 ${data.retries + 1} 轮冷启动重试成功，总耗时 ${data.totalMs} ms）` : '';
+        const statusText = `${data.source} · ${ms} ms`;
+        setIPStatus(prefix, tone, statusText, `命中源: ${data.source} · 查询耗时: ${ms} ms${retryTip}`);
 
         codeEl.textContent = data.code || '--';
         ipEl.textContent = data.ip;
@@ -1417,15 +1836,15 @@
         tagsEl.innerHTML = parts.join('<span class="sep">·</span>');
       }
 
-      async function runSingleSpeed(target, runId) {
+      async function runSingleSpeed(target, runId, signal) {
         const ui = speedMap.get(target.id);
         if (!ui) return;
         ui.ms.className = 'site-ms muted';
         ui.ms.textContent = '...';
         ui.cell.title = `${target.name} 测速中…`;
 
-        const res = await testSiteLatency(target);
-        if (runId !== state.runId) return;
+        const res = await testSiteLatency(target, signal);
+        if (res.cancelled || runId !== state.runId) return;
         state.speeds[target.id] = res;
 
         if (res.ok) {
@@ -1435,7 +1854,7 @@
           else if (ms > 250) tone = 'warn';
           ui.ms.className = `site-ms ${tone}`;
           ui.ms.textContent = `${ms} ms`;
-          ui.cell.title = `热连接 ${ms} ms（首包 ${res.warmupMs} ms）· 点击重测`;
+          ui.cell.title = `热连接 ${ms} ms（首包 ${res.warmupMs} ms · 抖动 ±${res.jitter} ms）· 点击重测`;
         } else {
           ui.ms.className = 'site-ms bad';
           ui.ms.textContent = res.error;
@@ -1461,12 +1880,133 @@
         $('purity-score').textContent = '...';
         $('purity-tags').innerHTML = '';
         try {
-          const data = await fetchPurityByIP(state.cnInfo.ip);
+          const data = await fetchPurityByIP(state.cnInfo.ip, state.runController?.signal);
           if (myRun !== state.runId) return;
           state.cnPurity = data;
           if (state.purityTarget === 'cn') renderPurity(state.cnPurity);
         } catch (_) {
           if (myRun === state.runId && state.purityTarget === 'cn') renderPurity(null);
+        }
+      }
+
+      // ---------------- 单独可重试的国内/国外 IP 任务 ----------------
+      async function runDomesticTask(myRun, signal) {
+        $('cn-ip').classList.remove('is-error');
+        $('cn-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
+        $('cn-loc-zh').innerHTML = '<span class="skel" style="width:140px;height:14px;"></span>';
+        $('cn-loc-en').textContent = '\u00a0';
+        $('cn-isp').textContent = '\u00a0';
+
+        try {
+          const d = await raceSources(DOMESTIC_SOURCES, {
+            parentSignal: signal,
+            onState: (_, label) => {
+              if (myRun === state.runId) setIPStatus('cn', 'pending', label);
+            },
+            onPreliminary: (pre) => {
+              if (myRun !== state.runId) return;
+              state.cnInfo = pre;
+              renderIP('cn', pre, null);
+            },
+          });
+          if (myRun !== state.runId) return;
+          state.cnInfo = d;
+          renderIP('cn', d, null);
+
+          // 若最终命中的是纯 IP 源，静默调用百度按 IP 查归属地补全
+          if (d.bareIp) {
+            const geo = await enrichDomesticGeoByIP(d.ip, signal);
+            if (myRun === state.runId && geo) {
+              Object.assign(d, geo);
+              renderIP('cn', d, null);
+            }
+          }
+          if (state.purityTarget === 'cn') refreshPurity();
+        } catch (err) {
+          if (err?.code === 'cancelled' || myRun !== state.runId) return;
+          state.cnInfo = null;
+          renderIP('cn', null, err);
+        }
+      }
+
+      async function runForeignTask(myRun, signal) {
+        $('global-ip').classList.remove('is-error');
+        $('global-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
+        $('global-loc-zh').innerHTML = '<span class="skel" style="width:170px;height:14px;"></span>';
+        $('global-loc-en').innerHTML = '<span class="skel" style="width:150px;height:12px;"></span>';
+        $('global-isp').textContent = '\u00a0';
+
+        try {
+          const d = await raceSources(FOREIGN_SOURCES, {
+            parentSignal: signal,
+            onState: (_, label) => {
+              if (myRun === state.runId) setIPStatus('global', 'pending', label);
+            },
+            onPreliminary: (pre) => {
+              if (myRun !== state.runId) return;
+              state.globalInfo = pre;
+              renderIP('global', pre, null);
+            },
+          });
+          if (myRun !== state.runId) return;
+          state.globalInfo = d;
+          renderIP('global', d, null);
+
+          // 若胜出源不含纯净度或地理信息不完整，后台静默补全
+          if (d.purity === null || d.bareIp) {
+            if (state.purityTarget === 'global') {
+              $('purity-score').className = 'muted';
+              $('purity-score').textContent = '...';
+            }
+            fetchPurityByIP(d.ip, signal)
+              .then((extra) => {
+                if (myRun !== state.runId || !extra) return;
+                d.riskScore = extra.riskScore;
+                d.purity = extra.purity;
+                d.flags = extra.flags;
+                if (d.bareIp || d.lat === null) {
+                  d.code = extra.code;
+                  d.locZh = extra.locZh;
+                  d.locEn = extra.locEn;
+                  d.countryZh = extra.countryZh;
+                  d.needsRefine = extra.needsRefine;
+                  d.lat = extra.lat;
+                  d.lon = extra.lon;
+                  d.isp = extra.isp;
+                  d.bareIp = false;
+                  renderIP('global', d, null);
+                }
+                if (state.purityTarget === 'global') renderPurity(d);
+                if (d.needsRefine && Number.isFinite(d.lat) && Number.isFinite(d.lon)) {
+                  refineZhPlaceByCoords(d.lat, d.lon, d.countryZh, signal).then((zh) => {
+                    if (myRun !== state.runId || !zh) return;
+                    d.locZh = zh;
+                    $('global-loc-zh').textContent = zh;
+                    $('global-loc-zh').title = zh;
+                    updateMap(d.lat, d.lon, d.locZh, d.locEn);
+                  });
+                }
+              })
+              .catch(() => {
+                if (myRun === state.runId && state.purityTarget === 'global') renderPurity(d);
+              });
+          } else {
+            if (state.purityTarget === 'global') renderPurity(d);
+            if (d.needsRefine && Number.isFinite(d.lat) && Number.isFinite(d.lon)) {
+              refineZhPlaceByCoords(d.lat, d.lon, d.countryZh, signal).then((zh) => {
+                if (myRun !== state.runId || !zh) return;
+                d.locZh = zh;
+                $('global-loc-zh').textContent = zh;
+                $('global-loc-zh').title = zh;
+                updateMap(d.lat, d.lon, d.locZh, d.locEn);
+              });
+            }
+          }
+        } catch (err) {
+          if (err?.code === 'cancelled' || myRun !== state.runId) return;
+          state.globalInfo = null;
+          renderIP('global', null, err);
+          if (state.purityTarget === 'global') renderPurity(null);
         }
       }
 
@@ -1477,71 +2017,43 @@
       };
 
       async function runAll() {
+        // 中止上一次未完成的全部请求，避免残留连接拥堵
+        if (state.runController) state.runController.abort('CANCELLED');
+        const controller = new AbortController();
+        state.runController = controller;
+        const { signal } = controller;
+
         const myRun = ++state.runId;
         state.cnPurity = null;
 
         const btn = $('btn-refresh');
         btn.classList.add('spinning');
 
-        $('cn-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
-        $('cn-loc-zh').innerHTML = '<span class="skel" style="width:140px;height:14px;"></span>';
-        $('cn-loc-en').textContent = '\u00a0';
-        $('cn-isp').textContent = '\u00a0';
-
-        $('global-ip').innerHTML = '<span class="skel" style="width:168px;height:26px;"></span>';
-        $('global-loc-zh').innerHTML = '<span class="skel" style="width:170px;height:14px;"></span>';
-        $('global-loc-en').innerHTML = '<span class="skel" style="width:150px;height:12px;"></span>';
-        $('global-isp').textContent = '\u00a0';
-
         $('purity-score').className = 'muted';
         $('purity-score').textContent = '...';
         $('purity-tags').innerHTML = '';
 
-        const cnTask = fetchDomesticIPv4()
-          .then((d) => {
-            if (myRun !== state.runId) return;
-            state.cnInfo = d;
-            renderIP('cn', d, false);
-            if (state.purityTarget === 'cn') refreshPurity();
-          })
-          .catch(() => {
-            if (myRun !== state.runId) return;
-            state.cnInfo = null;
-            renderIP('cn', null, true);
-          });
+        // 阶段 1 (T+0ms)：优先独占网络通道跑国内外 IPv4 竞速
+        const cnTask = runDomesticTask(myRun, signal);
+        const globalTask = runForeignTask(myRun, signal);
 
-        const globalTask = fetchForeignIPv4()
-          .then((d) => {
-            if (myRun !== state.runId) return;
-            state.globalInfo = d;
-            renderIP('global', d, false);
-            if (state.purityTarget === 'global') renderPurity(d);
+        // 等待 IP 率先回来（或最多等 300ms）再启动次要探测与地图，避免首屏并发打架
+        await Promise.race([Promise.allSettled([cnTask, globalTask]), sleep(300)]);
+        if (myRun !== state.runId) return;
 
-            // 若词典未覆盖具体州/市中文名，用坐标后台静默补全中文
-            if (d.needsRefine && Number.isFinite(d.lat) && Number.isFinite(d.lon)) {
-              refineZhPlaceByCoords(d.lat, d.lon, d.countryZh).then((zh) => {
-                if (myRun !== state.runId || !zh) return;
-                d.locZh = zh;
-                $('global-loc-zh').textContent = zh;
-                $('global-loc-zh').title = zh;
-                updateMap(d.lat, d.lon, d.locZh, d.locEn);
-              });
-            }
-          })
-          .catch(() => {
-            if (myRun !== state.runId) return;
-            state.globalInfo = null;
-            renderIP('global', null, true);
-            if (state.purityTarget === 'global') renderPurity(null);
-          });
-
-        await Promise.allSettled([
-          cnTask,
-          globalTask,
-          ...SPEED_TARGETS.map((t) => runSingleSpeed(t, myRun)),
-          checkIPv6(myRun),
+        // 阶段 2：错峰启动五站测速、IPv6、WebRTC 和地图初始化
+        ensureMapReady();
+        const secondaryTasks = [
+          ...SPEED_TARGETS.map((t, i) =>
+            sleep(i * 45).then(() => {
+              if (myRun === state.runId) return runSingleSpeed(t, myRun, signal);
+            })
+          ),
+          checkIPv6(myRun, signal),
           checkWebRTC(myRun),
-        ]);
+        ];
+
+        await Promise.allSettled([cnTask, globalTask, ...secondaryTasks]);
 
         if (myRun === state.runId) {
           btn.classList.remove('spinning');
@@ -1553,9 +2065,11 @@
       $('btn-refresh').addEventListener('click', () => runAll());
 
       $('btn-copy').addEventListener('click', () => {
-        const cn = state.cnInfo ? `${state.cnInfo.ip} (${state.cnInfo.locZh})` : '--';
+        const cn = state.cnInfo
+          ? `${state.cnInfo.ip} (${state.cnInfo.locZh} · ${state.cnInfo.source} ${state.cnInfo.latencyMs}ms)`
+          : '--';
         const gl = state.globalInfo
-          ? `${state.globalInfo.ip} (${state.globalInfo.locZh} / ${state.globalInfo.locEn})`
+          ? `${state.globalInfo.ip} (${state.globalInfo.locZh} / ${state.globalInfo.locEn} · ${state.globalInfo.source} ${state.globalInfo.latencyMs}ms)`
           : '--';
         const pu = state.globalInfo?.purity != null ? `${state.globalInfo.purity}%` : '--';
         const sp = SPEED_TARGETS.map((t) => {
@@ -1571,11 +2085,16 @@
         applyTheme();
       });
 
-      ['cn-ip', 'global-ip'].forEach((id) => {
-        $(id).addEventListener('click', () => {
-          const ip = $(id).dataset.ip;
-          if (ip) copyText(ip);
-        });
+      $('cn-ip').addEventListener('click', () => {
+        const ip = $('cn-ip').dataset.ip;
+        if (ip) copyText(ip);
+        else runDomesticTask(state.runId, state.runController?.signal);
+      });
+
+      $('global-ip').addEventListener('click', () => {
+        const ip = $('global-ip').dataset.ip;
+        if (ip) copyText(ip);
+        else runForeignTask(state.runId, state.runController?.signal);
       });
 
       document.querySelectorAll('.text-tab').forEach((tab) => {
@@ -1599,7 +2118,6 @@
       });
 
       window.addEventListener('DOMContentLoaded', () => {
-        initMap();
         runAll();
       });
     })();
